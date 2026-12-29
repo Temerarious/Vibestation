@@ -1,4 +1,4 @@
-# VIbeStation5
+# VIbeStation
 
 **Play emulators on the television screen inside a newer title.**
 
