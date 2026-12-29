@@ -68,7 +68,8 @@ cargo build --release -p vibestation5 -p vs5-host -p vs5-xinput
 ### 2. Copy the files
 
 Close VIbe first. The **VIbe folder** below is the one that holds `vise.ini`
-and the `plugins` and `scripts` folders.
+and the `plugins` and `scripts` folders. In VIbe 2.0 that is
+`bases\vibe-2.0`, inside the folder with `VIbe-launcher.exe`.
 
 - **From the zip:** extract it into the VIbe folder.
 - **From your own build:** copy these, making `VIbeStation5` if it is missing:
@@ -85,9 +86,11 @@ and the `plugins` and `scripts` folders.
 When updating, replace all of them together: the plugin and `vs5-host.exe`
 must come from the same version.
 
-### 3. Turn on the overlay
+### 3. Check the overlay
 
-In `vise.ini`, set:
+VIbeStation5 draws through VISE's overlay, which newer versions turn on by
+themselves. If `vise.ini` has an `enable_overlay` line, or the menu never
+appears, set this under `[vise]`:
 
 ```ini
 enable_overlay = true
