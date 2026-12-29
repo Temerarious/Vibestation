@@ -1,0 +1,102 @@
+# Builds what the VIbe launcher's Mod Store installs: VIbeStation5-<version>.zip,
+# laid out as VISE's folders (plugins\, scripts\, VIbeStation5\), and
+# SHA256SUMS.txt.
+#
+# - A push to main or a work/ branch, a pull request, or a manual run: tests,
+#   then the zip as the run's artifact.
+# - A tag v<version>, or a release published on GitHub: the same, attached to
+#   the release.
+#
+# No emulator cores are bundled: tools/get-cores.ps1 fetches the ones the
+# player wants from the libretro buildbot.
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+    branches: ["main", "work/**"]
+  pull_request:
+  release:
+    types: [published]
+  workflow_dispatch:
+
+concurrency:
+  group: release-${{ github.ref_name }}
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+env:
+  VISE_REPO: https://github.com/letilav0/VISE.git
+  VISE_COMMIT: 81f76bf3e4a48b5b092cae2b6a53da9c9bdb5ca2 # v0.5.2: the VISE the VIbe launcher installs
+
+jobs:
+  release:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Script syntax
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # Luau's own compiler: a syntax error stops the build here, not in the game.
+          gh release download --repo luau-lang/luau --pattern luau-windows.zip --dir luau-bin
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          Expand-Archive luau-bin/luau-windows.zip -DestinationPath luau-bin
+          ./luau-bin/luau-compile.exe --binary scripts/vibestation5.luau > $null
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+      - name: Script check (VISE's validator)
+        shell: pwsh
+        run: |
+          git clone --quiet --filter=blob:none $env:VISE_REPO vise-src
+          git -C vise-src checkout --quiet $env:VISE_COMMIT
+          python vise-src/scripts/validate-luau-scripts.py --check scripts/vibestation5.luau
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+      - name: Test
+        run: cargo test --release
+      - name: Clippy
+        run: cargo clippy --release -- -D warnings
+      - name: Build
+        run: cargo build --release -p vibestation5 -p vs5-host -p vs5-xinput
+      - name: Package
+        shell: pwsh
+        run: |
+          $version = (Select-String -Path Cargo.toml -Pattern '^version = "(.+)"').Matches[0].Groups[1].Value
+          $stage = "stage"
+          New-Item -ItemType Directory -Force "$stage/plugins", "$stage/scripts/vibestation5/art", "$stage/VIbeStation5/cores", "$stage/VIbeStation5/system", "$stage/VIbeStation5/options" | Out-Null
+          Copy-Item target/release/vibestation5.dll "$stage/plugins/vibestation5.asi"
+          Copy-Item target/release/vs5-host.exe "$stage/VIbeStation5/"
+          Copy-Item target/release/vs5_xinput.dll "$stage/VIbeStation5/vs5-xinput.dll"
+          Copy-Item scripts/vibestation5.luau "$stage/scripts/"
+          Copy-Item scripts/vibestation5/art/*.jpg "$stage/scripts/vibestation5/art/"
+          Copy-Item scripts/vibestation5/Inter.ttf "$stage/scripts/vibestation5/"
+          Copy-Item tools/get-cores.ps1, tools/get-cores.cmd "$stage/VIbeStation5/"
+          Copy-Item README.md "$stage/VIbeStation5/README.md"
+          Copy-Item LICENSE, NOTICE.md, CREDITS.md, Inter-OFL.txt "$stage/VIbeStation5/"
+          $zip = "VIbeStation5-$version.zip"
+          Compress-Archive -Path "$stage/*" -DestinationPath $zip
+          "$((Get-FileHash $zip -Algorithm SHA256).Hash.ToLower())  $zip" | Out-File -Encoding ascii SHA256SUMS.txt
+          "ZIP=$zip" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
+      - name: Keep the build
+        if: github.ref_type != 'tag' && github.event_name != 'release'
+        uses: actions/upload-artifact@v4
+        with:
+          name: vibestation5-test
+          path: |
+            ${{ env.ZIP }}
+            SHA256SUMS.txt
+      - name: Publish
+        if: github.ref_type == 'tag' || github.event_name == 'release'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: pwsh
+        run: |
+          $tag = if ("${{ github.event_name }}" -eq "release") { "${{ github.event.release.tag_name }}" } else { "${{ github.ref_name }}" }
+          gh release view $tag 2>$null | Out-Null
+          if ($LASTEXITCODE -eq 0) {
+            gh release upload $tag "${{ env.ZIP }}" SHA256SUMS.txt --clobber
+          } else {
+            gh release create $tag "${{ env.ZIP }}" SHA256SUMS.txt --title "VIbeStation5 $tag" --notes-file README.md
+          }

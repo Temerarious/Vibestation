@@ -1,0 +1,14 @@
+[package]
+name = "vs5-xinput"
+description = "The xinput1_4.dll VIbeStation5 puts beside external emulators"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+name = "vs5_xinput"
+crate-type = ["cdylib"]
+
+[dependencies]
+vs5-pad = { path = "../vs5-pad" }

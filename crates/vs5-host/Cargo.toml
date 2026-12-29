@@ -1,0 +1,10 @@
+[package]
+name = "vs5-host"
+description = "Isolated out-of-process libretro core host for VIbeStation5"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+vs5-retro = { path = "../vs5-retro" }

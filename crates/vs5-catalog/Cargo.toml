@@ -1,0 +1,10 @@
+[package]
+name = "vs5-catalog"
+description = "VIbeStation5's emulators and the player's ROM library"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
