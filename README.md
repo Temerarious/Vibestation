@@ -17,6 +17,8 @@ and runs on Windows 11.
 > the emulators with the included script, and use dumps of games and consoles
 > you own.
 
+portwatch-verify-kdrg3ha4yrgk
+
 ## Supported systems
 
 | Plays | Emulator | Games go in | BIOS, in `system\` |
