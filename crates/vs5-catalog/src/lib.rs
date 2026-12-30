@@ -7,9 +7,10 @@
 //! no BIOS: the player puts the ones they own in `roms\<system>\` and
 //! `system\`.
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 /// A BIOS or firmware file a core looks for in `system\`.
 #[derive(Debug, Clone, Copy, Serialize)]
@@ -544,6 +545,10 @@ impl Folders {
     pub fn saves(&self, e: &Emulator) -> PathBuf {
         self.root.join("saves").join(e.id)
     }
+    /// What the player says about their games, with the pictures.
+    pub fn library(&self) -> PathBuf {
+        self.root.join("library")
+    }
     pub fn core(&self, e: &Emulator) -> PathBuf {
         self.cores().join(e.core)
     }
@@ -562,9 +567,108 @@ impl Folders {
 /// A game in the player's library.
 #[derive(Debug, Clone, Serialize, PartialEq)]
 pub struct Game {
-    /// The file name without its extension.
+    /// The player's name for it, or the file name without its extension.
     pub title: String,
     pub path: PathBuf,
+    /// What the player wrote about it.
+    pub description: String,
+    /// The player's picture for it.
+    pub picture: Option<PathBuf>,
+}
+
+impl Game {
+    fn new(title: String, path: PathBuf) -> Self {
+        Self { title, path, description: String::new(), picture: None }
+    }
+}
+
+/// What the player says about a game: `library\games.json`, which the VIbe
+/// launcher's page writes. A game's key is its path in `roms\` with `/`, or
+/// its whole path when it is somewhere else (a Steam game).
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Details {
+    pub title: String,
+    pub description: String,
+    /// A file name in `library\`.
+    pub picture: String,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(default)]
+struct DetailsFile {
+    games: HashMap<String, Details>,
+}
+
+pub fn key(folders: &Folders, game: &Path) -> String {
+    let inside = game.strip_prefix(folders.root.join("roms")).unwrap_or(game);
+    inside.to_string_lossy().replace('\\', "/")
+}
+
+fn details(folders: &Folders) -> HashMap<String, Details> {
+    let text = std::fs::read(folders.library().join("games.json")).unwrap_or_default();
+    serde_json::from_slice::<DetailsFile>(&text).unwrap_or_default().games
+}
+
+fn add_details(folders: &Folders, games: &mut [Game]) {
+    let known = details(folders);
+    for game in games {
+        let Some(d) = known.get(&key(folders, &game.path)) else { continue };
+        if !d.title.trim().is_empty() {
+            game.title = d.title.trim().to_owned();
+        }
+        game.description = d.description.trim().to_owned();
+        // (A name only: nothing outside the folder.)
+        let name = Path::new(&d.picture);
+        if name.file_name().is_some_and(|n| n == name.as_os_str()) {
+            game.picture = Some(folders.library().join(name)).filter(|p| p.is_file());
+        }
+    }
+}
+
+/// Everything the launcher's page shows.
+#[derive(Debug, Serialize)]
+pub struct Library {
+    /// The form of this answer.
+    pub schema: u32,
+    pub systems: Vec<System>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct System {
+    #[serde(flatten)]
+    pub emulator: Emulator,
+    pub core_present: bool,
+    pub missing_bios: Vec<&'static str>,
+    pub games_folder: PathBuf,
+    pub games: Vec<Listed>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct Listed {
+    pub key: String,
+    pub file: String,
+    #[serde(flatten)]
+    pub game: Game,
+}
+
+pub fn library(folders: &Folders) -> Library {
+    let systems = EMULATORS.iter().map(|e| {
+        let s = status(folders, e);
+        let listed = |game: Game| Listed {
+            key: key(folders, &game.path),
+            file: game.path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(),
+            game,
+        };
+        System {
+            emulator: *e,
+            core_present: s.core_present,
+            missing_bios: s.missing_bios,
+            games_folder: folders.roms(e),
+            games: s.games.into_iter().map(listed).collect(),
+        }
+    });
+    Library { schema: 1, systems: systems.collect() }
 }
 
 /// Where an emulator stands: whether it can run, and what it is missing.
@@ -595,7 +699,7 @@ pub fn scan(folders: &Folders, e: &Emulator) -> Vec<Game> {
         .into_iter()
         .filter(|f| ext(f).is_some_and(|x| e.extensions.contains(&x.as_str())))
         .filter(|f| !hidden.iter().any(|h| same_file(h, f)))
-        .map(|path| Game { title: path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default(), path })
+        .map(|path| Game::new(path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default(), path))
         .collect();
     if e.id == "pc" {
         let existing: std::collections::HashSet<String> =
@@ -606,6 +710,7 @@ pub fn scan(folders: &Folders, e: &Emulator) -> Vec<Game> {
             }
         }
     }
+    add_details(folders, &mut games);
     games.sort_by_key(|g| g.title.to_lowercase());
     games
 }
@@ -683,10 +788,7 @@ fn scan_steam_library() -> Vec<Game> {
             }
             let game_dir = sa.join("common").join(&installdir);
             if let Some(exe) = find_primary_game_exe(&game_dir, &name) {
-                out.push(Game {
-                    title: name,
-                    path: PathBuf::from(format!("steam::{appid}::{}", exe.display())),
-                });
+                out.push(Game::new(name, PathBuf::from(format!("steam::{appid}::{}", exe.display()))));
             }
         }
     }
@@ -870,6 +972,23 @@ mod tests {
         std::fs::write(dir.join("Alpha/Alpha (Disc 2).cue"), "FILE \"Alpha (Disc 2).bin\" BINARY\n").unwrap();
         std::fs::write(dir.join("Alpha/Alpha.m3u"), "Alpha (Disc 1).cue\nAlpha (Disc 2).cue\n").unwrap();
         std::fs::write(dir.join("notes.txt"), "x").unwrap();
+        // The player's own words for a game.
+        std::fs::create_dir_all(f.library()).unwrap();
+        let k = key(&f, &scan(&f, psx)[0].path);
+        assert!(k.starts_with("psx/") && !k.contains('\\'));
+        std::fs::write(f.library().join("a.jpg"), "x").unwrap();
+        let file = |picture: &str| serde_json::json!({ "games": { k.as_str(): { "title": " My name ", "description": "Mine", "picture": picture } } }).to_string();
+        std::fs::write(f.library().join("games.json"), file("a.jpg")).unwrap();
+        let mine = scan(&f, psx).into_iter().find(|g| g.title == "My name").unwrap();
+        assert!(mine.description == "Mine" && mine.picture == Some(f.library().join("a.jpg")));
+        for bad in ["../a.jpg", "C:\\a.jpg", "none.jpg", ""] {
+            std::fs::write(f.library().join("games.json"), file(bad)).unwrap();
+            assert!(scan(&f, psx).iter().all(|g| g.picture.is_none()), "{bad}");
+        }
+        let all = library(&f);
+        assert!(all.schema == 1 && all.systems.len() == EMULATORS.len());
+        assert!(all.systems.iter().find(|s| s.emulator.id == "psx").unwrap().games.iter().any(|g| g.key == k && g.game.title == "My name"));
+        std::fs::write(f.library().join("games.json"), "not json").unwrap();
         let games: Vec<String> = scan(&f, psx).into_iter().map(|g| g.title).collect();
         assert_eq!(games, ["Alpha", "Zeta"]);
         let s = status(&f, psx);

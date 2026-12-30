@@ -3,6 +3,16 @@
 use std::path::PathBuf;
 
 fn main() {
+    // For the VIbe launcher's page: the library as JSON, and nothing else.
+    let mut asked = std::env::args_os().skip(1);
+    if asked.next().is_some_and(|a| a == "--library") {
+        let root = asked.next().map(PathBuf::from).or_else(|| Some(std::env::current_exe().ok()?.parent()?.to_path_buf()));
+        let Some(root) = root else { std::process::exit(2) };
+        let library = vs5_catalog::library(&vs5_catalog::Folders::new(root));
+        let written = serde_json::to_writer(std::io::stdout().lock(), &library).is_ok();
+        std::process::exit(if written { 0 } else { 1 });
+    }
+
     let mut args = std::env::args().skip(1);
     let mut shm = None;
     let mut config = None;

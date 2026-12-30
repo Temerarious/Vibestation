@@ -8,3 +8,5 @@ publish.workspace = true
 
 [dependencies]
 vs5-retro = { path = "../vs5-retro" }
+vs5-catalog = { path = "../vs5-catalog" }
+serde_json = "1"

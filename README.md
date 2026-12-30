@@ -111,6 +111,9 @@ enable_overlay = true
 2. **Add your games** to `VIbeStation5\roms\<system>\`, as in the table above.
    A folder per game is fine. For games on several discs, add an `.m3u` file
    that lists them.
+   From VIbe 3.0.2 on, **Tools > VIbeStation** in the launcher adds games for you, and
+   gives each one a name, a description and a picture for the television. These are kept
+   in `VIbeStation5\library\`; the game files are not changed.
 3. **Add the BIOS files** your systems need to `VIbeStation5\system\`, dumped
    from your own console.
 4. **Start VIbe,** load in, and use the console in the living room. The

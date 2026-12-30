@@ -885,7 +885,7 @@ checksum = "a2c754d6c33795a1c324727428e5a7dedb5b06195f9890bdbcba760d3e246563"
 
 [[package]]
 name = "vibestation5"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "ab_glyph",
  "cpal",
@@ -900,25 +900,28 @@ dependencies = [
 
 [[package]]
 name = "vs5-catalog"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "serde",
+ "serde_json",
 ]
 
 [[package]]
 name = "vs5-host"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
+ "serde_json",
+ "vs5-catalog",
  "vs5-retro",
 ]
 
 [[package]]
 name = "vs5-pad"
-version = "0.1.0"
+version = "0.2.0"
 
 [[package]]
 name = "vs5-retro"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "libloading",
  "vs5-pad",
@@ -927,7 +930,7 @@ dependencies = [
 
 [[package]]
 name = "vs5-xinput"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "vs5-pad",
 ]

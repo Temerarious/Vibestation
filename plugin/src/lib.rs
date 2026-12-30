@@ -385,7 +385,9 @@ struct Plugin {
     tv_pause_slot: u8,
     tv_pause_status: Option<(bool, String)>,
     tv_pause_dirty: bool,
-    cached_rom_titles: Option<(usize, Vec<String>)>,
+    cached_rom_titles: Option<(usize, Vec<vs5_catalog::Game>)>,
+    /// The selected game's picture, if it could be read.
+    game_picture: Option<(PathBuf, Option<card_art::GamePicture>)>,
     pending_tv_show: Option<TvShowRequest>,
 }
 
@@ -499,7 +501,8 @@ impl Plugin {
             if !game.starts_with(self.folders.roms(e)) || !game.is_file() {
                 return Err("that game is not in the library".into());
             }
-            game.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default()
+            let named = vs5_catalog::scan(&self.folders, e).into_iter().find(|g| g.path == game).map(|g| g.title);
+            named.unwrap_or_else(|| game.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default())
         };
         let stem = e.core.trim_end_matches(".dll");
         let paths = Paths {
@@ -820,8 +823,8 @@ unsafe extern "C" fn on_cmd(_user: *mut c_void, _name: StrView, payload: StrView
                 Command::Games { id } => {
                     if let Some(emu) = vs5_catalog::find(&id) {
                         let st = vs5_catalog::status(&p.folders, emu);
-                        let titles: Vec<String> = st.games.into_iter().map(|g| g.title).collect();
-                        out.push((EV_GAMES, json!({ "id": id, "titles": titles })));
+                        let (titles, about): (Vec<String>, Vec<String>) = st.games.into_iter().map(|g| (g.title, g.description)).unzip();
+                        out.push((EV_GAMES, json!({ "id": id, "titles": titles, "about": about })));
                     }
                 }
                 Command::Stop => p.stop(),
@@ -1322,13 +1325,22 @@ unsafe extern "C" fn on_tick(_user: *mut c_void, _dt: f64) {
                         let needs_scan = p.cached_rom_titles.as_ref().map(|(i, _)| *i != emu_index).unwrap_or(true);
                         if needs_scan {
                             let st = vs5_catalog::status(&p.folders, &EMULATORS[emu_index]);
-                            let titles: Vec<String> = st.games.into_iter().map(|g| g.title).collect();
-                            p.cached_rom_titles = Some((emu_index, titles));
+                            p.cached_rom_titles = Some((emu_index, st.games));
+                            p.game_picture = None;
                         }
                         let _ = p.ensure_art_bank();
-                        let titles = &p.cached_rom_titles.as_ref().unwrap().1;
+                        let games = &p.cached_rom_titles.as_ref().unwrap().1;
+                        // One picture is kept: the selected game's.
+                        let wanted = games.get(selected.min(games.len().saturating_sub(1))).and_then(|g| g.picture.clone());
+                        if p.game_picture.as_ref().map(|(path, _)| path) != wanted.as_ref() {
+                            p.game_picture = wanted.map(|path| {
+                                let picture = card_art::load_game_picture(&path);
+                                (path, picture)
+                            });
+                        }
+                        let picture = p.game_picture.as_ref().and_then(|(_, i)| i.as_ref());
                         let art = p.art_bank.as_ref().unwrap();
-                        let rgba = card_art::render_rom_list(emu_index, titles, selected, scroll, art);
+                        let rgba = card_art::render_rom_list(emu_index, games, selected, scroll, picture, art);
                         let _ = p.push_tv_live_frame(&rgba, Some(emu_index));
                     }
                 }
@@ -1538,6 +1550,7 @@ pub unsafe extern "C" fn vise_plugin_init(host: *const HostApi, info: *mut Plugi
             tv_pause_status: None,
             tv_pause_dirty: false,
             cached_rom_titles: None,
+            game_picture: None,
             pending_tv_show: None,
         });
         (s, t, d, root_shown, hook_note)

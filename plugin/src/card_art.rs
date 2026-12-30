@@ -827,14 +827,30 @@ pub fn render_emulator_card(emu_index: usize, status: &CatalogStatus, art: &ArtB
 /// Number of visible game rows in the in-TV ROM library list.
 pub const TV_ROM_LIST_ROWS: usize = 6;
 
+/// A game's picture is fitted into this much of the TV's list.
+const GAME_ART: (u32, u32) = (232, 204);
+const MAX_GAME_PICTURE: u64 = 16 << 20;
+
+pub type GamePicture = RgbaImage;
+
+/// The player's picture for a game, made to fit beside the list.
+pub fn load_game_picture(path: &Path) -> Option<GamePicture> {
+    if std::fs::metadata(path).ok()?.len() > MAX_GAME_PICTURE {
+        return None;
+    }
+    let picture = image::open(path).ok()?;
+    Some(picture.resize(GAME_ART.0, GAME_ART.1, image::imageops::FilterType::Triangle).to_rgba8())
+}
+
 /// Renders the sleek glassmorphic ROM / game selection list directly inside the
 /// 512x288 living-room TV texture (2x2 supersampled from 1024x576), over a
 /// dimmed backdrop of the emulator's tabletop console art.
 pub fn render_rom_list(
     emu_index: usize,
-    titles: &[String],
+    titles: &[vs5_catalog::Game],
     selected: usize,
     scroll: usize,
+    picture: Option<&GamePicture>,
     art: &ArtBank,
 ) -> Vec<u8> {
     let n = EMULATORS.len();
@@ -898,7 +914,11 @@ pub fn render_rom_list(
     // Rows
     let row_h = 54;
     let has_scroll = total > TV_ROM_LIST_ROWS;
-    let row_w = pw - 56 - if has_scroll { 16 } else { 0 };
+    // Once the player described a game or gave it a picture, the selected one
+    // is shown beside the list.
+    let with_about = titles.iter().any(|g| g.picture.is_some() || !g.description.is_empty());
+    let about_w = if with_about { GAME_ART.0 as i32 + 24 } else { 0 };
+    let row_w = pw - 56 - about_w - if has_scroll { 16 } else { 0 };
     let max_scroll = total.saturating_sub(TV_ROM_LIST_ROWS);
     let scroll = scroll.min(max_scroll);
 
@@ -929,7 +949,7 @@ pub fn render_rom_list(
             c.draw_ttf((rx + 16) as f32, (ry + 15) as f32, &num, 15.0, num_col, true, false);
 
             let title_max = (row_w - if sel { 140 } else { 72 }) as f32;
-            let g_title = c.fit_ttf(&titles[i], 20.0, title_max);
+            let g_title = c.fit_ttf(&titles[i].title, 20.0, title_max);
             let t_col = if sel { [252, 254, 255, 255] } else { [198, 208, 224, 240] };
             c.draw_ttf((rx + 50) as f32, (ry + 13) as f32, &g_title, 20.0, t_col, sel, sel);
 
@@ -943,9 +963,21 @@ pub fn render_rom_list(
         }
     }
 
+    if let Some(game) = titles.get(sel_clamped).filter(|_| with_about) {
+        let ax = px + pw - 28 - GAME_ART.0 as i32;
+        let mut ay = list_top;
+        if let Some(picture) = picture {
+            let left = (GAME_ART.0 as i32 - picture.width() as i32) / 2;
+            c.blit_rgba(ax + left, ay, picture, 100);
+            ay += picture.height() as i32 + 14;
+        }
+        let lines = ((list_top + TV_ROM_LIST_ROWS as i32 * row_h - ay) / 21).max(1) as usize;
+        c.draw_ttf_wrapped(ax as f32, ay as f32, &game.description, 15.5, GAME_ART.0 as f32, lines, 21.0, [206, 216, 232, 245]);
+    }
+
     // Slim scrollbar
     if has_scroll {
-        let tx = px + pw - 22;
+        let tx = px + pw - 22 - about_w;
         let track_h = (TV_ROM_LIST_ROWS as i32) * row_h - 6;
         c.rounded_rect(tx, list_top, 5, track_h, 2, [255, 255, 255, 28]);
         let thumb_h = ((track_h as f32) * (TV_ROM_LIST_ROWS as f32 / total as f32)).max(34.0) as i32;
@@ -1540,7 +1572,17 @@ mod tests {
         assert_eq!(buf.len(), (CARD_WIDTH * CARD_HEIGHT * 4) as usize);
         assert!(buf.as_chunks::<4>().0.iter().all(|px| px[3] == 255));
 
-        let rom_buf = render_rom_list(2, &["A test title".into(), "Another test title".into()], 0, 0, &bank);
+        let games = ["A test title", "Another test title"].map(|t| vs5_catalog::Game { title: t.into(), path: t.into(), description: String::new(), picture: None });
+        let rom_buf = render_rom_list(2, &games, 0, 0, None, &bank);
+        let picture = RgbaImage::from_pixel(120, 160, image::Rgba([250, 10, 10, 255]));
+        let mut told = games.clone();
+        told[0].description = "What the player wrote about it, in more words than one line has room for.".into();
+        let with_about = render_rom_list(2, &told, 0, 0, Some(&picture), &bank);
+        let red = |b: &[u8]| b.as_chunks::<4>().0.iter().filter(|p| p[0] > 200 && p[1] < 40).count();
+        assert!(with_about.len() == rom_buf.len() && red(&rom_buf) == 0 && red(&with_about) > 3000);
+        if let Some(dir) = std::env::var_os("VS5_SHOW") {
+            image::save_buffer(Path::new(&dir).join("list.png"), &with_about, CARD_WIDTH, CARD_HEIGHT, image::ColorType::Rgba8).unwrap();
+        }
         assert_eq!(rom_buf.len(), (CARD_WIDTH * CARD_HEIGHT * 4) as usize);
 
         let mut tv_buf = vec![0u8; (CARD_WIDTH * CARD_HEIGHT * 4) as usize];

@@ -26,6 +26,7 @@ end
 
 local catalog = nil -- { root, emulators = { { emulator, core_present, missing_bios, game_count, roms_folder } } }
 local games_by_id: { [string]: { string } } = {} -- on-demand title lists per emulator id
+local about_by_id: { [string]: { string } } = {} -- what the player wrote about each game
 local menu_open = false
 local menu_from_console = false
 local playing_on_tv = false
@@ -141,6 +142,7 @@ end)
 vise.events.on("vibestation5:games", function(data)
     if data ~= nil and data.id ~= nil and data.titles ~= nil then
         games_by_id[tostring(data.id)] = data.titles
+        about_by_id[tostring(data.id)] = data.about or {}
     end
 end)
 
@@ -778,7 +780,10 @@ local function draw_games(vw, vh, s)
     text(hx + 11 * s, hy + 4 * s, tag, 13 * s, WHITE)
 
     text(hx, hy + 32 * s, fit(em.title, 34 * s, pw - 280 * s), 34 * s, WHITE)
-    text(hx, hy + 74 * s, fit(em.plays .. "  ·  Developer: " .. em.authors, 16 * s, pw - 260 * s), 16 * s, DIM)
+    -- What the player wrote about the selected game, or else the system's own line
+    local about = (about_by_id[tostring(em.id)] or {})[sel_game]
+    local subtitle = if about ~= nil and about ~= "" then (string.gsub(about, "%s+", " ")) else (em.plays .. "  ·  Developer: " .. em.authors)
+    text(hx, hy + 74 * s, fit(subtitle, 16 * s, pw - 260 * s), 16 * s, DIM)
 
     -- Right-aligned count badge
     local titles = game_titles_of(e)
