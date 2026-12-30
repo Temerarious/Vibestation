@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="logo.png" alt="VIbeStation logo" width="320">
+</p>
+
 # VIbeStation
 
 **Play emulators on the television screen inside a newer title.**
